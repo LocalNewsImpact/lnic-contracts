@@ -75,12 +75,37 @@ LINK_IN_PROGRESS: dict[str, str] = {
     "paused": SOURCE,
 }
 
-#: Article statuses that are final. `enriched` and `enrichment_skipped`
-#: are the export (`pipeline_rework.PUBLISHED`); the rest are kept out of
-#: it on purpose, by a stage or by a person.
-ARTICLE_FINAL: frozenset[str] = frozenset(
+#: THE RULE. No phase gives a record a final status by itself.
+#:
+#: 2026-12-10: "no phase can provide a terminal status at least until the
+#: record has been through a human review." The pipeline is a flowchart:
+#: each step has checks, a failed check has an outcome, and under every
+#: outcome is a review queue. A status a phase writes when a check fails
+#: -- wire, not_article, fetch_failed, text_unavailable, any of them -- is
+#: that phase's finding, waiting in a queue. It becomes final when a
+#: person has reviewed the record or sent it back, and not before.
+#:
+#: So only two things are final outright:
+#:
+#:   the end of the flowchart   an article in the export
+#:                              (`pipeline_rework.PUBLISHED`); a link
+#:                              that was fetched (`extracted`)
+#:   the expiry rule            `expired`. That rule is a person's, made
+#:                              once for every record it covers
+#:                              (2026-12-09), not a phase's finding.
+#:
+#: Everything else a phase can write is in `*_FINAL_AFTER_REVIEW`.
+ARTICLE_FINAL: frozenset[str] = frozenset({*pipeline_rework.PUBLISHED, "expired"})
+
+LINK_FINAL: frozenset[str] = frozenset({"extracted", "expired"})
+
+#: Statuses that are final ONLY once a person has reviewed the record or
+#: sent it back; until then the record is in progress and a person's.
+#: The status alone cannot say which, so the caller has to
+#: (`standing(..., reviewed=...)`): reviewed means the record carries a
+#: review decision or has ever had a rework row.
+ARTICLE_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
     {
-        *pipeline_rework.PUBLISHED,
         "wire",
         "obituary",
         "opinion",
@@ -92,32 +117,15 @@ ARTICLE_FINAL: frozenset[str] = frozenset(
         "curated_out",
         "paywall",
         "duplicate",
-        "expired",
         "no_story_text",
         "text_unavailable",
         "not_found",
+        "fetch_failed",
     }
 )
 
-#: Article statuses that are final ONLY once a person has reviewed the
-#: record or sent it back, and who holds one that nobody has.
-#:
-#: Rule, 2026-12-10: "fetch_failed is not an automatic final ruling unless
-#: it has been through a manual review or rewind first." A fetch that
-#: failed on the pipeline's own attempt is a failure nobody has looked at;
-#: the same status after a reviewer's send-back ran out of tries is an
-#: answer. The status alone cannot say which, so the caller has to
-#: (`standing(..., reviewed=...)`): reviewed means the record carries a
-#: review decision or has ever had a rework row.
-ARTICLE_FINAL_AFTER_REVIEW: dict[str, str] = {
-    "fetch_failed": PERSON,
-}
-
-#: Link statuses that are final: fetched, withheld as a kind, answered by
-#: the page itself, or given up on.
-LINK_FINAL: frozenset[str] = frozenset(
+LINK_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
     {
-        "extracted",
         "wire",
         "obituary",
         "opinion",
@@ -129,7 +137,6 @@ LINK_FINAL: frozenset[str] = frozenset(
         "sampled_out",
         "filtered",
         "skipped",
-        "expired",
         "no_story_text",
         "pdf_document",
         "not_found",
@@ -141,6 +148,10 @@ LINK_FINAL: frozenset[str] = frozenset(
 
 _IN_PROGRESS = {ARTICLE: ARTICLE_IN_PROGRESS, CANDIDATE_LINK: LINK_IN_PROGRESS}
 _FINAL = {ARTICLE: ARTICLE_FINAL, CANDIDATE_LINK: LINK_FINAL}
+_AFTER_REVIEW = {
+    ARTICLE: ARTICLE_FINAL_AFTER_REVIEW,
+    CANDIDATE_LINK: LINK_FINAL_AFTER_REVIEW,
+}
 
 
 def standing(record_type: str, status: str | None, *, reviewed: bool = False) -> str:
@@ -150,14 +161,14 @@ def standing(record_type: str, status: str | None, *, reviewed: bool = False) ->
     selected by nothing and has been decided by nobody.
 
     `reviewed`: the record carries a review decision or has ever had a
-    rework row. It matters only for `ARTICLE_FINAL_AFTER_REVIEW`, and it
-    defaults to False so that a caller who does not know is told the
+    rework row. It decides every status a phase writes when a check
+    fails (`*_FINAL_AFTER_REVIEW`), and it defaults to False so that a caller who does not know is told the
     record is still in progress, never that it is finished.
     """
     _known(record_type)
     if status in _FINAL[record_type]:
         return FINAL
-    if record_type == ARTICLE and status in ARTICLE_FINAL_AFTER_REVIEW:
+    if status in _AFTER_REVIEW[record_type]:
         return FINAL if reviewed else IN_PROGRESS
     if status in _IN_PROGRESS[record_type]:
         return IN_PROGRESS
@@ -199,11 +210,10 @@ def stage_for(record_type: str, status: str) -> str | None:
 
 
 def _holders(record_type: str) -> dict[str, str]:
-    """Every status that can be in progress, with who holds it -- the
-    always-in-progress ones and the ones final only after review."""
-    if record_type == ARTICLE:
-        return {**ARTICLE_IN_PROGRESS, **ARTICLE_FINAL_AFTER_REVIEW}
-    return _IN_PROGRESS[record_type]
+    """Every status that can be in progress, with who holds it: the ones
+    a stage or queue is working, and the findings waiting on a person."""
+    waiting = dict.fromkeys(_AFTER_REVIEW[record_type], PERSON)
+    return {**waiting, **_IN_PROGRESS[record_type]}
 
 
 def _known(record_type: str) -> None:

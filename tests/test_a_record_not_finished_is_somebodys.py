@@ -28,13 +28,22 @@ def test_every_status_a_stage_selects_is_in_progress():
             assert status.stage_for(record_type, selected) == stage
 
 
-def test_no_status_is_both_final_and_in_progress():
-    assert not status.ARTICLE_FINAL & set(status.ARTICLE_IN_PROGRESS)
-    assert not status.ARTICLE_FINAL & set(status.ARTICLE_FINAL_AFTER_REVIEW)
-    assert not set(status.ARTICLE_IN_PROGRESS) & set(
-        status.ARTICLE_FINAL_AFTER_REVIEW
-    )
-    assert not status.LINK_FINAL & set(status.LINK_IN_PROGRESS)
+def test_no_status_is_on_two_lists():
+    for final, waiting, working in (
+        (
+            status.ARTICLE_FINAL,
+            status.ARTICLE_FINAL_AFTER_REVIEW,
+            set(status.ARTICLE_IN_PROGRESS),
+        ),
+        (
+            status.LINK_FINAL,
+            status.LINK_FINAL_AFTER_REVIEW,
+            set(status.LINK_IN_PROGRESS),
+        ),
+    ):
+        assert not final & waiting
+        assert not final & working
+        assert not waiting & working
 
 
 def test_a_status_nobody_listed_is_unknown_not_final():
@@ -46,38 +55,37 @@ def test_a_status_nobody_listed_is_unknown_not_final():
     assert status.standing(status.ARTICLE, "") == status.UNKNOWN
 
 
-def test_a_decided_kind_is_final():
-    """Rule, 2026-12-10: a decision already made is terminal."""
-    for decided in ("wire", "curated_out", "not_article"):
-        assert status.standing(status.ARTICLE, decided) == status.FINAL
+def test_no_phase_gives_a_final_status_by_itself():
+    """Rule, 2026-12-10: "no phase can provide a terminal status at least
+    until the record has been through a human review."."""
+    for found in sorted(status.ARTICLE_FINAL_AFTER_REVIEW):
+        assert status.standing(status.ARTICLE, found) == status.IN_PROGRESS, found
+        assert status.held_by(status.ARTICLE, found) == status.PERSON
+        assert status.stage_for(status.ARTICLE, found) is None
+    for found in sorted(status.LINK_FINAL_AFTER_REVIEW):
+        assert status.standing(status.CANDIDATE_LINK, found) == status.IN_PROGRESS
 
 
-def test_a_failed_fetch_nobody_reviewed_is_not_final():
-    """Rule, 2026-12-10: "fetch_failed is not an automatic final ruling
-    unless it has been through a manual review or rewind first."."""
-    assert status.standing(status.ARTICLE, "fetch_failed") == status.IN_PROGRESS
+def test_a_finding_a_person_reviewed_is_final():
+    for found in ("wire", "curated_out", "not_article", "fetch_failed"):
+        assert status.standing(status.ARTICLE, found, reviewed=True) == status.FINAL
     assert (
-        status.standing(status.ARTICLE, "fetch_failed", reviewed=False)
-        == status.IN_PROGRESS
+        status.standing(status.CANDIDATE_LINK, "404", reviewed=True) == status.FINAL
     )
-    assert status.held_by(status.ARTICLE, "fetch_failed") == status.PERSON
-    assert status.stage_for(status.ARTICLE, "fetch_failed") is None
 
 
-def test_a_failed_fetch_after_a_review_or_rewind_is_final():
-    assert (
-        status.standing(status.ARTICLE, "fetch_failed", reviewed=True)
-        == status.FINAL
-    )
+def test_only_the_end_of_the_flowchart_and_expiry_are_final_outright():
+    assert status.ARTICLE_FINAL == {"enriched", "enrichment_skipped", "expired"}
+    assert status.LINK_FINAL == {"extracted", "expired"}
 
 
 def test_a_review_does_not_finish_what_is_still_being_worked():
-    """`reviewed` settles only the statuses that wait on it."""
+    """`reviewed` settles only the findings that wait on it."""
     assert (
         status.standing(status.ARTICLE, "labeled", reviewed=True)
         == status.IN_PROGRESS
     )
-    assert status.standing(status.ARTICLE, "wire", reviewed=False) == status.FINAL
+    assert status.standing(status.ARTICLE, "enriched") == status.FINAL
     assert (
         status.standing(status.CANDIDATE_LINK, "fetch_failed", reviewed=True)
         == status.UNKNOWN
@@ -113,28 +121,21 @@ def test_what_a_rework_row_cannot_move_has_no_stage():
 
 def test_nobody_holds_a_finished_or_unknown_record():
     with pytest.raises(ValueError, match="final"):
-        status.held_by(status.ARTICLE, "wire")
+        status.held_by(status.ARTICLE, "enriched")
     with pytest.raises(ValueError, match="unknown"):
         status.held_by(status.ARTICLE, "reprocessing")
 
 
 def test_the_in_progress_list_is_what_a_check_reads():
-    assert status.in_progress(status.ARTICLE) == (
-        "cleaned",
-        "extracted",
-        "fetch_failed",
-        "in_review",
-        "labeled",
-        "local",
-        "paused",
-    )
-    assert status.in_progress(status.CANDIDATE_LINK) == (
-        "article",
-        "discovered",
-        "paused",
-        "refetch",
-        "verification_uncertain",
-    )
+    """Everything not final outright: what is being worked, and every
+    finding still waiting on a person."""
+    articles = set(status.in_progress(status.ARTICLE))
+    assert articles == set(status.ARTICLE_IN_PROGRESS) | status.ARTICLE_FINAL_AFTER_REVIEW
+    assert {"labeled", "in_review", "wire", "fetch_failed"} <= articles
+    assert not articles & status.ARTICLE_FINAL
+    links = set(status.in_progress(status.CANDIDATE_LINK))
+    assert {"article", "refetch", "404", "sampled_out"} <= links
+    assert not links & status.LINK_FINAL
 
 
 def test_an_unknown_record_type_is_refused():
