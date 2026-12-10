@@ -94,10 +94,23 @@ LINK_IN_PROGRESS: dict[str, str] = {
 #:                              once for every record it covers
 #:                              (2026-12-09), not a phase's finding.
 #:
+#:   a kind                     `wire`, `obituary`, `opinion`, `weather`.
+#:                              2026-12-10: "Wire is a terminal status
+#:                              ... we are not EVER going to look at
+#:                              every wire story - just those with low
+#:                              confidence. Same for obituary, opinion."
+#:                              The review queue picks the doubtful ones
+#:                              by its own rule; the status is final
+#:                              whether or not it picked this one.
+#:
 #: Everything else a phase can write is in `*_FINAL_AFTER_REVIEW`.
-ARTICLE_FINAL: frozenset[str] = frozenset({*pipeline_rework.PUBLISHED, "expired"})
+KINDS: frozenset[str] = frozenset({"wire", "obituary", "opinion", "weather"})
 
-LINK_FINAL: frozenset[str] = frozenset({"extracted", "expired"})
+ARTICLE_FINAL: frozenset[str] = frozenset(
+    {*pipeline_rework.PUBLISHED, "expired", *KINDS}
+)
+
+LINK_FINAL: frozenset[str] = frozenset({"extracted", "expired", *KINDS})
 
 #: Statuses that are final ONLY once a person has reviewed the record or
 #: sent it back; until then the record is in progress and a person's.
@@ -106,10 +119,6 @@ LINK_FINAL: frozenset[str] = frozenset({"extracted", "expired"})
 #: review decision or has ever had a rework row.
 ARTICLE_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
     {
-        "wire",
-        "obituary",
-        "opinion",
-        "weather",
         "non_english",
         "not_article",
         "section_front",
@@ -126,10 +135,6 @@ ARTICLE_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
 
 LINK_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
     {
-        "wire",
-        "obituary",
-        "opinion",
-        "weather",
         "non_english",
         "not_article",
         "paywall",

@@ -67,16 +67,30 @@ def test_no_phase_gives_a_final_status_by_itself():
 
 
 def test_a_finding_a_person_reviewed_is_final():
-    for found in ("wire", "curated_out", "not_article", "fetch_failed"):
+    for found in ("curated_out", "not_article", "fetch_failed"):
         assert status.standing(status.ARTICLE, found, reviewed=True) == status.FINAL
     assert (
         status.standing(status.CANDIDATE_LINK, "404", reviewed=True) == status.FINAL
     )
 
 
-def test_only_the_end_of_the_flowchart_and_expiry_are_final_outright():
-    assert status.ARTICLE_FINAL == {"enriched", "enrichment_skipped", "expired"}
-    assert status.LINK_FINAL == {"extracted", "expired"}
+def test_a_kind_is_final_without_a_review():
+    """Rule, 2026-12-10: "Wire is a terminal status ... we are not EVER
+    going to look at every wire story - just those with low confidence.
+    Same for obituary, opinion."."""
+    for kind in ("wire", "obituary", "opinion", "weather"):
+        assert status.standing(status.ARTICLE, kind) == status.FINAL
+        assert status.standing(status.CANDIDATE_LINK, kind) == status.FINAL
+
+
+def test_what_is_final_outright_is_the_end_the_kinds_and_expiry():
+    assert status.ARTICLE_FINAL == {
+        "enriched",
+        "enrichment_skipped",
+        "expired",
+        *status.KINDS,
+    }
+    assert status.LINK_FINAL == {"extracted", "expired", *status.KINDS}
 
 
 def test_a_review_does_not_finish_what_is_still_being_worked():
@@ -131,7 +145,7 @@ def test_the_in_progress_list_is_what_a_check_reads():
     finding still waiting on a person."""
     articles = set(status.in_progress(status.ARTICLE))
     assert articles == set(status.ARTICLE_IN_PROGRESS) | status.ARTICLE_FINAL_AFTER_REVIEW
-    assert {"labeled", "in_review", "wire", "fetch_failed"} <= articles
+    assert {"labeled", "in_review", "not_article", "fetch_failed"} <= articles
     assert not articles & status.ARTICLE_FINAL
     links = set(status.in_progress(status.CANDIDATE_LINK))
     assert {"article", "refetch", "404", "sampled_out"} <= links
