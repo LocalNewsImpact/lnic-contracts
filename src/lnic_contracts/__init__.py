@@ -21,6 +21,11 @@ a handover with a shape.
                   compare these as strings; the order silently relabels
                   every prediction if it moves
 
+    pipeline_status
+                  which article and link statuses are final, and who holds
+                  a record that is not: the one list a check for abandoned
+                  records is built from
+
 One thing here is not a shape: coverage_floor, the suite's 80 percent,
 which every repository's `make test` and the shared CI workflow both
 run. It lives in the package because that is what every repository
