@@ -75,24 +75,62 @@ LINK_IN_PROGRESS: dict[str, str] = {
     "paused": SOURCE,
 }
 
-#: Article statuses that are final. `enriched` and `enrichment_skipped`
-#: are the export (`pipeline_rework.PUBLISHED`); the rest are kept out of
-#: it on purpose, by a stage or by a person.
+#: THE RULE. No phase gives a record a final status by itself.
+#:
+#: 2026-12-10: "no phase can provide a terminal status at least until the
+#: record has been through a human review." The pipeline is a flowchart:
+#: each step has checks, a failed check has an outcome, and under every
+#: outcome is a review queue. A status a phase writes when a check fails
+#: -- wire, not_article, fetch_failed, text_unavailable, any of them -- is
+#: that phase's finding, waiting in a queue. It becomes final when a
+#: person has reviewed the record or sent it back, and not before.
+#:
+#: So only two things are final outright:
+#:
+#:   the end of the flowchart   an article in the export
+#:                              (`pipeline_rework.PUBLISHED`); a link
+#:                              that was fetched (`extracted`)
+#:   the expiry rule            `expired`. That rule is a person's, made
+#:                              once for every record it covers
+#:                              (2026-12-09), not a phase's finding.
+#:
+#:   a kind                     `wire`, `obituary`, `opinion`, `weather`.
+#:                              2026-12-10: "Wire is a terminal status
+#:                              ... we are not EVER going to look at
+#:                              every wire story - just those with low
+#:                              confidence. Same for obituary, opinion."
+#:                              The review queue picks the doubtful ones
+#:                              by its own rule; the status is final
+#:                              whether or not it picked this one.
+#:
+#:   the March curation         `curated_out`. A one-time removal made
+#:                              from a hand-curated sheet before the
+#:                              console existed. It will not be written
+#:                              again, and it is in no review queue
+#:                              (2026-12-10).
+#:
+#: Everything else a phase can write is in `*_FINAL_AFTER_REVIEW`.
+KINDS: frozenset[str] = frozenset({"wire", "obituary", "opinion", "weather"})
+
 ARTICLE_FINAL: frozenset[str] = frozenset(
+    {*pipeline_rework.PUBLISHED, "expired", "curated_out", *KINDS}
+)
+
+LINK_FINAL: frozenset[str] = frozenset({"extracted", "expired", *KINDS})
+
+#: Statuses that are final ONLY once a person has reviewed the record or
+#: sent it back; until then the record is in progress and a person's.
+#: The status alone cannot say which, so the caller has to
+#: (`standing(..., reviewed=...)`): reviewed means the record carries a
+#: review decision or has ever had a rework row.
+ARTICLE_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
     {
-        *pipeline_rework.PUBLISHED,
-        "wire",
-        "obituary",
-        "opinion",
-        "weather",
         "non_english",
         "not_article",
         "section_front",
         "out_of_scope",
-        "curated_out",
         "paywall",
         "duplicate",
-        "expired",
         "no_story_text",
         "text_unavailable",
         "not_found",
@@ -100,15 +138,8 @@ ARTICLE_FINAL: frozenset[str] = frozenset(
     }
 )
 
-#: Link statuses that are final: fetched, withheld as a kind, answered by
-#: the page itself, or given up on.
-LINK_FINAL: frozenset[str] = frozenset(
+LINK_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
     {
-        "extracted",
-        "wire",
-        "obituary",
-        "opinion",
-        "weather",
         "non_english",
         "not_article",
         "paywall",
@@ -116,7 +147,6 @@ LINK_FINAL: frozenset[str] = frozenset(
         "sampled_out",
         "filtered",
         "skipped",
-        "expired",
         "no_story_text",
         "pdf_document",
         "not_found",
@@ -128,17 +158,28 @@ LINK_FINAL: frozenset[str] = frozenset(
 
 _IN_PROGRESS = {ARTICLE: ARTICLE_IN_PROGRESS, CANDIDATE_LINK: LINK_IN_PROGRESS}
 _FINAL = {ARTICLE: ARTICLE_FINAL, CANDIDATE_LINK: LINK_FINAL}
+_AFTER_REVIEW = {
+    ARTICLE: ARTICLE_FINAL_AFTER_REVIEW,
+    CANDIDATE_LINK: LINK_FINAL_AFTER_REVIEW,
+}
 
 
-def standing(record_type: str, status: str | None) -> str:
+def standing(record_type: str, status: str | None, *, reviewed: bool = False) -> str:
     """FINAL, IN_PROGRESS or UNKNOWN for a record of this type and status.
 
     A missing status is UNKNOWN, not final: a record with no status is
     selected by nothing and has been decided by nobody.
+
+    `reviewed`: the record carries a review decision or has ever had a
+    rework row. It decides every status a phase writes when a check
+    fails (`*_FINAL_AFTER_REVIEW`), and it defaults to False so that a caller who does not know is told the
+    record is still in progress, never that it is finished.
     """
     _known(record_type)
     if status in _FINAL[record_type]:
         return FINAL
+    if status in _AFTER_REVIEW[record_type]:
+        return FINAL if reviewed else IN_PROGRESS
     if status in _IN_PROGRESS[record_type]:
         return IN_PROGRESS
     return UNKNOWN
@@ -147,7 +188,7 @@ def standing(record_type: str, status: str | None) -> str:
 def in_progress(record_type: str) -> tuple[str, ...]:
     """The statuses of this record type that are not final, sorted."""
     _known(record_type)
-    return tuple(sorted(_IN_PROGRESS[record_type]))
+    return tuple(sorted(_holders(record_type)))
 
 
 def held_by(record_type: str, status: str) -> str:
@@ -159,7 +200,7 @@ def held_by(record_type: str, status: str) -> str:
     """
     _known(record_type)
     try:
-        return _IN_PROGRESS[record_type][status]
+        return _holders(record_type)[status]
     except KeyError:
         raise ValueError(
             f"{status!r} is not an in-progress {record_type} status "
@@ -176,6 +217,13 @@ def stage_for(record_type: str, status: str) -> str | None:
     """
     holder = held_by(record_type, status)
     return holder if holder in pipeline_rework.STAGES else None
+
+
+def _holders(record_type: str) -> dict[str, str]:
+    """Every status that can be in progress, with who holds it: the ones
+    a stage or queue is working, and the findings waiting on a person."""
+    waiting = dict.fromkeys(_AFTER_REVIEW[record_type], PERSON)
+    return {**waiting, **_IN_PROGRESS[record_type]}
 
 
 def _known(record_type: str) -> None:
