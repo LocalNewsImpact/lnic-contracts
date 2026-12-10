@@ -103,11 +103,17 @@ LINK_IN_PROGRESS: dict[str, str] = {
 #:                              by its own rule; the status is final
 #:                              whether or not it picked this one.
 #:
+#:   the March curation         `curated_out`. A one-time removal made
+#:                              from a hand-curated sheet before the
+#:                              console existed. It will not be written
+#:                              again, and it is in no review queue
+#:                              (2026-12-10).
+#:
 #: Everything else a phase can write is in `*_FINAL_AFTER_REVIEW`.
 KINDS: frozenset[str] = frozenset({"wire", "obituary", "opinion", "weather"})
 
 ARTICLE_FINAL: frozenset[str] = frozenset(
-    {*pipeline_rework.PUBLISHED, "expired", *KINDS}
+    {*pipeline_rework.PUBLISHED, "expired", "curated_out", *KINDS}
 )
 
 LINK_FINAL: frozenset[str] = frozenset({"extracted", "expired", *KINDS})
@@ -123,7 +129,6 @@ ARTICLE_FINAL_AFTER_REVIEW: frozenset[str] = frozenset(
         "not_article",
         "section_front",
         "out_of_scope",
-        "curated_out",
         "paywall",
         "duplicate",
         "no_story_text",

@@ -67,7 +67,7 @@ def test_no_phase_gives_a_final_status_by_itself():
 
 
 def test_a_finding_a_person_reviewed_is_final():
-    for found in ("curated_out", "not_article", "fetch_failed"):
+    for found in ("not_article", "fetch_failed", "text_unavailable"):
         assert status.standing(status.ARTICLE, found, reviewed=True) == status.FINAL
     assert (
         status.standing(status.CANDIDATE_LINK, "404", reviewed=True) == status.FINAL
@@ -83,11 +83,19 @@ def test_a_kind_is_final_without_a_review():
         assert status.standing(status.CANDIDATE_LINK, kind) == status.FINAL
 
 
+def test_the_march_curation_is_final_and_nobodys():
+    """A one-time removal from before the console existed; never in a
+    review queue (2026-12-10)."""
+    assert status.standing(status.ARTICLE, "curated_out") == status.FINAL
+    assert "curated_out" not in status.in_progress(status.ARTICLE)
+
+
 def test_what_is_final_outright_is_the_end_the_kinds_and_expiry():
     assert status.ARTICLE_FINAL == {
         "enriched",
         "enrichment_skipped",
         "expired",
+        "curated_out",
         *status.KINDS,
     }
     assert status.LINK_FINAL == {"extracted", "expired", *status.KINDS}
