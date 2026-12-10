@@ -30,6 +30,10 @@ def test_every_status_a_stage_selects_is_in_progress():
 
 def test_no_status_is_both_final_and_in_progress():
     assert not status.ARTICLE_FINAL & set(status.ARTICLE_IN_PROGRESS)
+    assert not status.ARTICLE_FINAL & set(status.ARTICLE_FINAL_AFTER_REVIEW)
+    assert not set(status.ARTICLE_IN_PROGRESS) & set(
+        status.ARTICLE_FINAL_AFTER_REVIEW
+    )
     assert not status.LINK_FINAL & set(status.LINK_IN_PROGRESS)
 
 
@@ -44,8 +48,40 @@ def test_a_status_nobody_listed_is_unknown_not_final():
 
 def test_a_decided_kind_is_final():
     """Rule, 2026-12-10: a decision already made is terminal."""
-    for decided in ("wire", "curated_out", "fetch_failed", "not_article"):
+    for decided in ("wire", "curated_out", "not_article"):
         assert status.standing(status.ARTICLE, decided) == status.FINAL
+
+
+def test_a_failed_fetch_nobody_reviewed_is_not_final():
+    """Rule, 2026-12-10: "fetch_failed is not an automatic final ruling
+    unless it has been through a manual review or rewind first."."""
+    assert status.standing(status.ARTICLE, "fetch_failed") == status.IN_PROGRESS
+    assert (
+        status.standing(status.ARTICLE, "fetch_failed", reviewed=False)
+        == status.IN_PROGRESS
+    )
+    assert status.held_by(status.ARTICLE, "fetch_failed") == status.PERSON
+    assert status.stage_for(status.ARTICLE, "fetch_failed") is None
+
+
+def test_a_failed_fetch_after_a_review_or_rewind_is_final():
+    assert (
+        status.standing(status.ARTICLE, "fetch_failed", reviewed=True)
+        == status.FINAL
+    )
+
+
+def test_a_review_does_not_finish_what_is_still_being_worked():
+    """`reviewed` settles only the statuses that wait on it."""
+    assert (
+        status.standing(status.ARTICLE, "labeled", reviewed=True)
+        == status.IN_PROGRESS
+    )
+    assert status.standing(status.ARTICLE, "wire", reviewed=False) == status.FINAL
+    assert (
+        status.standing(status.CANDIDATE_LINK, "fetch_failed", reviewed=True)
+        == status.UNKNOWN
+    )
 
 
 def test_a_held_story_is_in_progress_and_a_persons():
@@ -86,6 +122,7 @@ def test_the_in_progress_list_is_what_a_check_reads():
     assert status.in_progress(status.ARTICLE) == (
         "cleaned",
         "extracted",
+        "fetch_failed",
         "in_review",
         "labeled",
         "local",

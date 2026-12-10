@@ -96,9 +96,22 @@ ARTICLE_FINAL: frozenset[str] = frozenset(
         "no_story_text",
         "text_unavailable",
         "not_found",
-        "fetch_failed",
     }
 )
+
+#: Article statuses that are final ONLY once a person has reviewed the
+#: record or sent it back, and who holds one that nobody has.
+#:
+#: Rule, 2026-12-10: "fetch_failed is not an automatic final ruling unless
+#: it has been through a manual review or rewind first." A fetch that
+#: failed on the pipeline's own attempt is a failure nobody has looked at;
+#: the same status after a reviewer's send-back ran out of tries is an
+#: answer. The status alone cannot say which, so the caller has to
+#: (`standing(..., reviewed=...)`): reviewed means the record carries a
+#: review decision or has ever had a rework row.
+ARTICLE_FINAL_AFTER_REVIEW: dict[str, str] = {
+    "fetch_failed": PERSON,
+}
 
 #: Link statuses that are final: fetched, withheld as a kind, answered by
 #: the page itself, or given up on.
@@ -130,15 +143,22 @@ _IN_PROGRESS = {ARTICLE: ARTICLE_IN_PROGRESS, CANDIDATE_LINK: LINK_IN_PROGRESS}
 _FINAL = {ARTICLE: ARTICLE_FINAL, CANDIDATE_LINK: LINK_FINAL}
 
 
-def standing(record_type: str, status: str | None) -> str:
+def standing(record_type: str, status: str | None, *, reviewed: bool = False) -> str:
     """FINAL, IN_PROGRESS or UNKNOWN for a record of this type and status.
 
     A missing status is UNKNOWN, not final: a record with no status is
     selected by nothing and has been decided by nobody.
+
+    `reviewed`: the record carries a review decision or has ever had a
+    rework row. It matters only for `ARTICLE_FINAL_AFTER_REVIEW`, and it
+    defaults to False so that a caller who does not know is told the
+    record is still in progress, never that it is finished.
     """
     _known(record_type)
     if status in _FINAL[record_type]:
         return FINAL
+    if record_type == ARTICLE and status in ARTICLE_FINAL_AFTER_REVIEW:
+        return FINAL if reviewed else IN_PROGRESS
     if status in _IN_PROGRESS[record_type]:
         return IN_PROGRESS
     return UNKNOWN
@@ -147,7 +167,7 @@ def standing(record_type: str, status: str | None) -> str:
 def in_progress(record_type: str) -> tuple[str, ...]:
     """The statuses of this record type that are not final, sorted."""
     _known(record_type)
-    return tuple(sorted(_IN_PROGRESS[record_type]))
+    return tuple(sorted(_holders(record_type)))
 
 
 def held_by(record_type: str, status: str) -> str:
@@ -159,7 +179,7 @@ def held_by(record_type: str, status: str) -> str:
     """
     _known(record_type)
     try:
-        return _IN_PROGRESS[record_type][status]
+        return _holders(record_type)[status]
     except KeyError:
         raise ValueError(
             f"{status!r} is not an in-progress {record_type} status "
@@ -176,6 +196,14 @@ def stage_for(record_type: str, status: str) -> str | None:
     """
     holder = held_by(record_type, status)
     return holder if holder in pipeline_rework.STAGES else None
+
+
+def _holders(record_type: str) -> dict[str, str]:
+    """Every status that can be in progress, with who holds it -- the
+    always-in-progress ones and the ones final only after review."""
+    if record_type == ARTICLE:
+        return {**ARTICLE_IN_PROGRESS, **ARTICLE_FINAL_AFTER_REVIEW}
+    return _IN_PROGRESS[record_type]
 
 
 def _known(record_type: str) -> None:
